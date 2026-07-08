@@ -616,7 +616,15 @@ app.use(cors({ exposedHeaders: ['WWW-Authenticate'] }))
 if (CLERK_ENABLED) {
     app.use(clerkMiddleware())
 }
-app.use(express.json())
+// Match the AgentMail API's inbound ceiling exactly. The API runs on API
+// Gateway v2 (HTTP API), whose max request body is a hard, non-configurable
+// 10 MB (agentmail-api infra/core/gateway.ts uses apigatewayv2.Api with no
+// payload override). Attachments are base64 in the JSON body, so this is the
+// real send ceiling. We mirror it: express.json's 100kb default 413-rejects
+// large tool calls before they reach the MCP handler; anything above 10 MB is
+// rejected downstream by API Gateway regardless, so matching is correct.
+const MAX_REQUEST_BODY = '10mb'
+app.use(express.json({ limit: MAX_REQUEST_BODY }))
 
 // MCP request handler. We don't use streamableHttpHandler here because it
 // pre-binds an MCP server; we want to construct ours per-request based on
