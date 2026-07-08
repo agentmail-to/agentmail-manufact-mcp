@@ -342,7 +342,7 @@ function createMcpServer(auth: AuthSource): McpServer {
                 type: 'text' as const,
                 text:
                     'Not authenticated. Sign in via OAuth, or provide an API key via ' +
-                    '?apiKey=YOUR_KEY query param or x-api-key header. ' +
+                    '?apiKey=YOUR_KEY query param, x-api-key header, or Authorization: Bearer am_... ' +
                     'Get an API key at https://console.agentmail.to.',
             },
         ],
@@ -487,10 +487,10 @@ function createMcpServer(auth: AuthSource): McpServer {
 // Decides which auth path a request is on, BEFORE Clerk's mcpAuthClerk gets
 // to reject it. Sets req.authSource for downstream use.
 //
-//   1. Has ?apiKey or x-api-key or env AGENTMAIL_API_KEY  → AuthSource.apiKey
-//      (skip Clerk entirely; this is the legacy fast path)
-//   2. CLERK_ENABLED and request has Authorization header → run mcpAuthClerk
-//      (it will validate the Clerk JWT and stash userId in authInfo)
+//   1. Has ?apiKey, x-api-key, Authorization: Bearer am_..., or env
+//      AGENTMAIL_API_KEY  → AuthSource.apiKey (skip Clerk; the legacy fast path)
+//   2. CLERK_ENABLED and request has a (non-am_) Authorization header → run
+//      mcpAuthClerk (it will validate the Clerk JWT and stash userId in authInfo)
 //   3. Neither: still run mcpAuthClerk so it 401s with WWW-Authenticate,
 //      bootstrapping the OAuth discovery flow
 // ============================================================================
@@ -509,13 +509,20 @@ declare module 'express-serve-static-core' {
 function extractApiKey(req: express.Request): string | undefined {
     const fromQuery = req.query.apiKey as string | undefined
     const fromHeader = req.headers['x-api-key'] as string | undefined
+    // Accept `Authorization: Bearer am_...` as an API key. AgentMail keys carry
+    // the `am_` prefix, which cleanly distinguishes them from Clerk OAuth access
+    // tokens (JWTs), so this routes am_ keys to the API-key path without
+    // shadowing OAuth. Without it, an am_ key sent as a Bearer token falls
+    // through to mcpAuthClerk and is misrouted to the OAuth flow.
+    const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
+    const fromBearer = bearer?.startsWith('am_') ? bearer : undefined
     // Server-wide AGENTMAIL_API_KEY is the lowest-priority fallback and ONLY
     // applies when the request has no Authorization header. Without this
     // guard, an inbound Clerk OAuth Bearer token would be silently shadowed
     // by AGENTMAIL_API_KEY and the request would be processed as that key's
     // owner instead of the OAuth user's identity.
     const fromEnv = req.headers.authorization ? undefined : process.env.AGENTMAIL_API_KEY
-    return fromQuery || fromHeader || fromEnv
+    return fromQuery || fromHeader || fromBearer || fromEnv
 }
 
 const authRouter: express.RequestHandler = async (req, res, next) => {
