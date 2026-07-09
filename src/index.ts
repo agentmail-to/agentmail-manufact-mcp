@@ -401,6 +401,11 @@ function createMcpServer(auth: AuthSource): McpServer {
                 description:
                     'List the organizations you belong to and show which one is currently ' +
                     'selected for AgentMail operations. Use `select_organization` to change it.',
+                annotations: {
+                    readOnlyHint: true,
+                    destructiveHint: false,
+                    openWorldHint: false,
+                },
             },
             async () => {
                 if (auth.kind !== 'clerk') {
@@ -434,6 +439,12 @@ function createMcpServer(auth: AuthSource): McpServer {
                     organization: z
                         .string()
                         .describe('Organization name or ID (see `list_organizations`)'),
+                },
+                annotations: {
+                    readOnlyHint: false,
+                    destructiveHint: false,
+                    idempotentHint: true,
+                    openWorldHint: false,
                 },
             },
             async ({ organization }) => {
