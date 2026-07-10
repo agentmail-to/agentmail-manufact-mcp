@@ -43,6 +43,7 @@ import { z } from 'zod'
 
 const PORT = parseInt(process.env.PORT || '3000', 10)
 const DOCS_URL = 'https://docs.agentmail.to/integrations/mcp'
+const OPENAI_APPS_CHALLENGE_TOKEN = 'x5q5TTetk6mOB_sFlNKxXnvES1T8slSZXyWOL-T2b1s'
 
 // Where the AgentMail backend lives. Manufact env var should set this per
 // deployment (staging vs prod). The previous behavior was an unset URL =
@@ -643,6 +644,12 @@ if (CLERK_ENABLED) {
 // rejected downstream by API Gateway regardless, so matching is correct.
 const MAX_REQUEST_BODY = '10mb'
 app.use(express.json({ limit: MAX_REQUEST_BODY }))
+
+// OpenAI app ownership verification. This token is public by design and must
+// be returned verbatim from the origin-root well-known URL.
+app.get('/.well-known/openai-apps-challenge', (_req, res) => {
+    res.type('text/plain').send(OPENAI_APPS_CHALLENGE_TOKEN)
+})
 
 // MCP request handler. We don't use streamableHttpHandler here because it
 // pre-binds an MCP server; we want to construct ours per-request based on
