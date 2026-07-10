@@ -402,8 +402,8 @@ function createMcpServer(auth: AuthSource): McpServer {
                 description:
                     'List the organizations you belong to and show which one is currently ' +
                     'selected for AgentMail operations. Use `select_organization` to change it. ' +
-                    'OAuth sessions only -- always returns an informational, non-error message for ' +
-                    'API-key requests.',
+                    'OAuth sessions only -- API-key requests return an error explaining that ' +
+                    'organization selection does not apply to API-key authentication.',
                 outputSchema: {
                     organizations: z.array(
                         z.object({
@@ -457,8 +457,9 @@ function createMcpServer(auth: AuthSource): McpServer {
                 description:
                     'Choose which organization your AgentMail operations target (for users who ' +
                     'belong to multiple orgs). Accepts an organization name or ID. The choice ' +
-                    'persists across sessions until you change it. OAuth sessions only -- always ' +
-                    'returns an informational, non-error message for API-key requests.',
+                    'persists across sessions until you change it. OAuth sessions only -- API-key ' +
+                    'requests return an error explaining that organization selection does not ' +
+                    'apply to API-key authentication.',
                 inputSchema: {
                     organization: z
                         .string()
