@@ -677,8 +677,10 @@ app.all('/', authRouter, mcpHandler)
 
 // OAuth discovery metadata endpoints. Only mounted when Clerk is configured.
 if (CLERK_ENABLED) {
-    // Advertise only email/profile. We deliberately do NOT advertise
-    // `user:org:read`: Clerk grants dynamically-registered (DCR) clients only
+    // Advertise the identity scopes supported by Clerk. `openid` is required
+    // by ChatGPT's OAuth client and must be included during DCR so Clerk allows
+    // it on the subsequent authorization request. We deliberately do NOT
+    // advertise `user:org:read`: Clerk grants dynamically-registered (DCR) clients only
     // `email offline_access profile`, so any DCR client (Cursor, Codex, etc.)
     // that requested the advertised user:org:read was rejected with
     // invalid_scope at consent — broken OAuth onboarding since 2026-05-08.
@@ -690,7 +692,7 @@ if (CLERK_ENABLED) {
     // scope only to Claude via User-Agent; dropped because Claude's real
     // discovery UA — python-httpx / empty / Chrome — isn't distinguishable.)
     const protectedResourceHandler = protectedResourceHandlerClerk({
-        scopes_supported: ['email', 'profile'],
+        scopes_supported: ['openid', 'email', 'profile'],
     })
     app.get('/.well-known/oauth-protected-resource/mcp', protectedResourceHandler)
     app.get('/.well-known/oauth-protected-resource', protectedResourceHandler)
