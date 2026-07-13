@@ -401,30 +401,52 @@ function createMcpServer(auth: AuthSource): McpServer {
                 title: 'List organizations',
                 description:
                     'List the organizations you belong to and show which one is currently ' +
-                    'selected for AgentMail operations. Use `select_organization` to change it.',
+                    'selected for AgentMail operations. Use `select_organization` to change it. ' +
+                    'OAuth sessions only -- API-key requests return an error explaining that ' +
+                    'organization selection does not apply to API-key authentication.',
+                outputSchema: {
+                    organizations: z.array(
+                        z.object({
+                            id: z.string(),
+                            name: z.string(),
+                            selected: z.boolean(),
+                        })
+                    ),
+                },
                 annotations: {
+                    title: 'List organizations',
                     readOnlyHint: true,
                     destructiveHint: false,
+                    idempotentHint: true,
                     openWorldHint: false,
                 },
             },
             async () => {
                 if (auth.kind !== 'clerk') {
-                    return { content: [{ type: 'text' as const, text: NON_CLERK_MSG }] }
+                    // Not applicable outside an OAuth session -- isError so it doesn't need
+                    // to satisfy outputSchema, and so it's flagged as actionable to the model.
+                    return { content: [{ type: 'text' as const, text: NON_CLERK_MSG }], isError: true }
                 }
-                const memberships = await clerkClient.users.getOrganizationMembershipList({
-                    userId: auth.clerkUserId,
-                })
-                const selected = await getStoredMcpOrgId(auth.clerkUserId)
-                const lines = (memberships.data ?? []).map((m) => {
-                    const o = m.organization
-                    return `- ${o.name} (${o.id})${o.id === selected ? '  ← selected' : ''}`
-                })
-                const text = lines.length
-                    ? `Your organizations:\n${lines.join('\n')}\n\n` +
-                      'Use `select_organization` with a name or ID to choose.'
-                    : 'You have no organization memberships.'
-                return { content: [{ type: 'text' as const, text }] }
+                try {
+                    const memberships = await clerkClient.users.getOrganizationMembershipList({
+                        userId: auth.clerkUserId,
+                    })
+                    const selected = await getStoredMcpOrgId(auth.clerkUserId)
+                    const organizations = (memberships.data ?? []).map((m) => ({
+                        id: m.organization.id,
+                        name: m.organization.name,
+                        selected: m.organization.id === selected,
+                    }))
+                    const structuredContent = { organizations }
+                    return {
+                        content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
+                        structuredContent,
+                    }
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error)
+                    console.error('[mcp] tool list_organizations failed:', error)
+                    return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true }
+                }
             }
         )
 
@@ -435,13 +457,20 @@ function createMcpServer(auth: AuthSource): McpServer {
                 description:
                     'Choose which organization your AgentMail operations target (for users who ' +
                     'belong to multiple orgs). Accepts an organization name or ID. The choice ' +
-                    'persists across sessions until you change it.',
+                    'persists across sessions until you change it. OAuth sessions only -- API-key ' +
+                    'requests return an error explaining that organization selection does not ' +
+                    'apply to API-key authentication.',
                 inputSchema: {
                     organization: z
                         .string()
                         .describe('Organization name or ID (see `list_organizations`)'),
                 },
+                outputSchema: {
+                    organizationId: z.string(),
+                    organizationName: z.string(),
+                },
                 annotations: {
+                    title: 'Select organization',
                     readOnlyHint: false,
                     destructiveHint: false,
                     idempotentHint: true,
@@ -450,41 +479,47 @@ function createMcpServer(auth: AuthSource): McpServer {
             },
             async ({ organization }) => {
                 if (auth.kind !== 'clerk') {
-                    return { content: [{ type: 'text' as const, text: NON_CLERK_MSG }] }
+                    // Not applicable outside an OAuth session -- isError so it doesn't need
+                    // to satisfy outputSchema, and so it's flagged as actionable to the model.
+                    return { content: [{ type: 'text' as const, text: NON_CLERK_MSG }], isError: true }
                 }
-                const memberships = await clerkClient.users.getOrganizationMembershipList({
-                    userId: auth.clerkUserId,
-                })
-                const query = organization.trim().toLowerCase()
-                const match = (memberships.data ?? []).find(
-                    (m) =>
-                        m.organization.id.toLowerCase() === query ||
-                        m.organization.name.toLowerCase() === query
-                )
-                if (!match) {
-                    const orgList = (memberships.data ?? [])
-                        .map((m) => `  - ${m.organization.name} (${m.organization.id})`)
-                        .join('\n')
-                    return {
-                        content: [
-                            {
-                                type: 'text' as const,
-                                text: `No organization matching "${organization}". You belong to:\n${orgList}`,
-                            },
-                        ],
-                        isError: true,
+                try {
+                    const memberships = await clerkClient.users.getOrganizationMembershipList({
+                        userId: auth.clerkUserId,
+                    })
+                    const query = organization.trim().toLowerCase()
+                    const match = (memberships.data ?? []).find(
+                        (m) =>
+                            m.organization.id.toLowerCase() === query ||
+                            m.organization.name.toLowerCase() === query
+                    )
+                    if (!match) {
+                        const orgList = (memberships.data ?? [])
+                            .map((m) => `  - ${m.organization.name} (${m.organization.id})`)
+                            .join('\n')
+                        return {
+                            content: [
+                                {
+                                    type: 'text' as const,
+                                    text: `No organization matching "${organization}". You belong to:\n${orgList}`,
+                                },
+                            ],
+                            isError: true,
+                        }
                     }
-                }
-                await setStoredMcpOrgId(auth.clerkUserId, match.organization.id)
-                return {
-                    content: [
-                        {
-                            type: 'text' as const,
-                            text:
-                                `Selected "${match.organization.name}" (${match.organization.id}). ` +
-                                'All future AgentMail operations will use this organization.',
-                        },
-                    ],
+                    await setStoredMcpOrgId(auth.clerkUserId, match.organization.id)
+                    const structuredContent = {
+                        organizationId: match.organization.id,
+                        organizationName: match.organization.name,
+                    }
+                    return {
+                        content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
+                        structuredContent,
+                    }
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error)
+                    console.error('[mcp] tool select_organization failed:', error)
+                    return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true }
                 }
             }
         )
